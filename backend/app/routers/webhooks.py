@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+
+from ..services.conversation import handle_incoming_reply, handle_missed_call
+from ..services.phones import detect_channel, is_missed_call, normalize_phone
+
+router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
+
+
+async def _payload(request: Request) -> dict[str, Any]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        data = await request.json()
+        return data if isinstance(data, dict) else {}
+    form = await request.form()
+    return {key: form.get(key) for key in form.keys()}
+
+
+def _twiml(message: str | None = None) -> Response:
+    if not message:
+        xml = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
+    else:
+        safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{safe}</Message></Response>'
+    return Response(content=xml, media_type="application/xml")
+
+
+def _wants_json(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    content_type = (request.headers.get("content-type") or "").lower()
+    return "application/json" in accept or "application/json" in content_type
+
+
+@router.post("/missed-call")
+async def missed_call(request: Request):
+    payload = await _payload(request)
+    raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "")
+    phone = normalize_phone(raw_from)
+    channel = detect_channel(raw_from, str(payload.get("channel") or payload.get("Channel") or "sms"))
+    if not phone:
+        return {"ok": False, "error": "From/phone is required"}
+    status_present = any(payload.get(key) for key in ("DialCallStatus", "CallStatus", "dial_call_status", "call_status"))
+    if status_present and not is_missed_call(payload):
+        ignored = {"ok": True, "ignored": True, "reason": "Call was answered or not a missed status"}
+        return ignored if _wants_json(request) else _twiml()
+    result = handle_missed_call(phone, channel=channel, caller_name=payload.get("CallerName") or payload.get("name"))
+    if _wants_json(request):
+        return {"ok": True, **result}
+    return _twiml()
+
+
+@router.post("/incoming-reply")
+async def incoming_reply(request: Request):
+    payload = await _payload(request)
+    raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "")
+    body = str(payload.get("Body") or payload.get("body") or payload.get("message") or "").strip()
+    phone = normalize_phone(raw_from)
+    channel = detect_channel(raw_from, str(payload.get("channel") or "sms"))
+    if not phone or not body:
+        return {"ok": False, "error": "From and Body are required"}
+    result = handle_incoming_reply(phone, body, channel=channel)
+    if _wants_json(request):
+        return {"ok": True, **result}
+    return _twiml(result.get("reply"))
