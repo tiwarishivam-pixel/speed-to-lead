@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --porcelain: #eef3f1;
+  --ink: #1a2b28;
+  --pine: #0f5c56;
+  --clay: #c45c26;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: var(--porcelain);
+  color: var(--ink);
+}
+
+body {
+  font-family: "Nunito Sans", "Segoe UI", Candara, sans-serif;
+}
+
+::selection {
+  background: #0f5c56;
+  color: #f7faf8;
+}
+
+:focus-visible {
+  outline: 2px solid #0f5c56;
+  outline-offset: 2px;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #b7c7c2;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
