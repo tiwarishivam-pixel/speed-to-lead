@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   Booking,
@@ -32,7 +32,13 @@ function formatWhen(value?: string | null) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  return date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function Dashboard() {
@@ -138,6 +144,11 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [traceOpen, setTraceOpen] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
 
   async function simulateMissedCall(event: FormEvent) {
     event.preventDefault();
@@ -259,6 +270,7 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
                 </div>
               ))
             )}
+            <div ref={chatEndRef} />
           </div>
           <form onSubmit={sendReply} className="flex gap-2 border-t border-mist p-3">
             <input

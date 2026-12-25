@@ -46,10 +46,10 @@ cd ..
 npm run dev
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). If port 3000 is already taken, `npm run dev` uses 3001 or 3002 and prints the URL.
 
 - FastAPI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-- UI and webhooks: [http://127.0.0.1:3000](http://127.0.0.1:3000)
+- UI and webhooks: the URL printed by `npm run dev`
 
 ## Demo flow
 
