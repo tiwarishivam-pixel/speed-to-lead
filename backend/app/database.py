@@ -97,8 +97,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
         CREATE TABLE IF NOT EXISTS bookings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            lead_id INTEGER NOT NULL,
-            slot_time TEXT NOT NULL,
+            lead_id INTEGER NOT NULL UNIQUE,
+            slot_time TEXT NOT NULL UNIQUE,
             service TEXT,
             notes TEXT,
             created_at TEXT NOT NULL,

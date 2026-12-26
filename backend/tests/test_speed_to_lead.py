@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.calendar import match_slot
+from app.services.greeting import render_greeting
 from app.services.phones import is_missed_call, is_valid_phone, normalize_phone
 from app.services import store
 
@@ -24,6 +25,24 @@ def test_phone_normalization_and_validation():
     assert normalize_phone("whatsapp:+91 98200 11001") == "+919820011001"
     assert is_valid_phone("+919820011001")
     assert not is_valid_phone("123")
+
+
+def test_greeting_placeholders_and_unknown_name():
+    business = {"clinic_name": "SmileCare Dental Clinic", "city": "Mumbai", "phone": "+912261234500"}
+    named = render_greeting(
+        "Hi {name}, this is {clinic_name} in {city}. We missed {phone}.",
+        business,
+        {"name": "Meera", "phone": "+919700012345"},
+    )
+    assert named == "Hi Meera, this is SmileCare Dental Clinic in Mumbai. We missed +919700012345."
+    unknown = render_greeting(
+        "Hi {name}, this is {clinic_name} in {city}. We missed {phone}.",
+        business,
+        {"name": None, "phone": "+919700012345"},
+    )
+    assert "{name}" not in unknown
+    assert unknown.startswith("Hi, this is SmileCare Dental Clinic in Mumbai.")
+    assert "+919700012345" in unknown
 
 
 def test_slot_matching_is_strict():
@@ -135,6 +154,14 @@ def test_booking_reschedule_cancel_and_kpis(client):
 def test_webhook_validation(client):
     missing = client.post("/api/webhooks/incoming-reply", json={"From": "+919700088801"}, headers={"Accept": "application/json"})
     assert missing.status_code == 400
+    missing_from = client.post("/api/webhooks/missed-call", json={"CallStatus": "no-answer"}, headers={"Accept": "application/json"})
+    assert missing_from.status_code == 400
+    missing_body = client.post(
+        "/api/webhooks/incoming-reply",
+        json={"Body": "hello"},
+        headers={"Accept": "application/json"},
+    )
+    assert missing_body.status_code == 400
     answered = client.post(
         "/api/webhooks/missed-call",
         json={"From": "+919700088802", "CallStatus": "completed"},
@@ -158,3 +185,38 @@ def test_unrelated_yes_does_not_book(client):
         json={"phone": "+919700088803", "channel": "sms", "body": "yes I also want to know the price"},
     )
     assert reply.json()["lead"]["status"] != "Booked"
+
+
+def test_settings_greeting_and_price_apply_on_next_turn(client):
+    saved = client.put(
+        "/api/settings",
+        json={
+            "greeting_template": "Hello from {clinic_name} in {city}. Reply to book.",
+            "services": [
+                {
+                    "name": "Dental Cleaning",
+                    "price_inr": 1750,
+                    "duration_min": 30,
+                    "aliases": ["cleaning", "dental cleaning"],
+                }
+            ],
+        },
+    )
+    assert saved.status_code == 200
+    missed = client.post(
+        "/api/webhooks/missed-call",
+        json={"From": "+919700088804", "channel": "sms", "CallStatus": "no-answer"},
+        headers={"Accept": "application/json"},
+    )
+    assert missed.status_code == 200
+    assert missed.json()["reply"].startswith("Hello from SmileCare Dental Clinic in Mumbai")
+    qualify = client.post(
+        "/api/webhooks/incoming-reply",
+        json={"From": "+919700088804", "Body": "How much is a dental cleaning?", "channel": "sms"},
+        headers={"Accept": "application/json"},
+    )
+    assert qualify.status_code == 200
+    assert "1750" in qualify.json()["reply"]
+    kpis = client.get("/api/kpis").json()
+    assert "avg_response_label" in kpis
+    assert kpis["avg_response_label"].endswith("sec") or kpis["avg_response_label"].endswith("min")

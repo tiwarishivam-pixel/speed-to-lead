@@ -184,7 +184,10 @@ def check_availability(state: AgentState) -> dict[str, Any]:
             "trace": _trace(state, "check_availability", f"Skipped for intent {intent}."),
         }
 
-    if intent == "pick_slot" and offered:
+    picking_offered = bool(offered) and (
+        intent == "pick_slot" or (intent == "reschedule" and extracted.get("matched_slot"))
+    )
+    if picking_offered:
         tools = [
             {
                 "name": "check_availability",

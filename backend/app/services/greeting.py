@@ -15,10 +15,13 @@ def render_greeting(template: str, business: dict[str, Any], lead: dict[str, Any
     }
     text = template or ""
     if not name:
-        text = re.sub(r"\s*\{name\}[,:]?\s*", " ", text)
-        text = re.sub(r"^(Hi|Hello|Hey)\s+,", r"\1,", text, flags=re.IGNORECASE)
+        text = text.replace("{name}", "")
+        text = re.sub(r"\s+,", ",", text)
+        text = re.sub(r"^(Hi|Hello|Hey)\s*,\s*", r"\1, ", text, flags=re.IGNORECASE)
+        text = re.sub(r"^(Hi|Hello|Hey)\s+", r"\1 ", text, flags=re.IGNORECASE)
     for key, value in values.items():
         text = text.replace("{" + key + "}", value)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\s+([,.!?])", r"\1", text)
+    text = re.sub(r",\s*,", ",", text)
     return text.strip()
