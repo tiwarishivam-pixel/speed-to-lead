@@ -138,7 +138,9 @@ export function Dashboard() {
             {error}. Start the backend, then refresh.
           </div>
         ) : null}
-        {tab === "simulator" ? <SimulatorTab onChanged={refreshMeta} /> : null}
+        <div className={tab === "simulator" ? "block" : "hidden"}>
+          <SimulatorTab onChanged={refreshMeta} />
+        </div>
         {tab === "leads" ? <LeadsTab /> : null}
         {tab === "bookings" ? <BookingsTab /> : null}
         {tab === "settings" ? (
@@ -178,17 +180,21 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
   const [traceOpen, setTraceOpen] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const lookupSeq = useRef(0);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
 
   useEffect(() => {
+    let cancelled = false;
+    const seq = ++lookupSeq.current;
     const handle = window.setTimeout(() => {
       if (!phone.trim()) return;
       void api
         .lookup(phone)
         .then((data) => {
+          if (cancelled || seq !== lookupSeq.current) return;
           if (!data.lead) {
             setLead(null);
             setMessages([]);
@@ -202,7 +208,10 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
         })
         .catch(() => undefined);
     }, 350);
-    return () => window.clearTimeout(handle);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
   }, [phone]);
 
   async function simulateMissedCall(event: FormEvent) {
@@ -211,6 +220,7 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
     setNotice(null);
     try {
       const result = await api.missedCall(phone, channel, name || undefined);
+      lookupSeq.current += 1;
       setLead(result.lead);
       setMessages(result.transcript || []);
       setTrace(result.message.graph_trace || []);
@@ -229,6 +239,7 @@ function SimulatorTab({ onChanged }: { onChanged: () => Promise<void> }) {
     setNotice(null);
     try {
       const result = await api.sendMessage(phone, text.trim(), channel);
+      lookupSeq.current += 1;
       setLead(result.lead);
       setMessages(result.transcript);
       setTrace(result.trace);
