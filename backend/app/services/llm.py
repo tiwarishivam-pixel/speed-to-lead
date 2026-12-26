@@ -55,7 +55,7 @@ def qualify_with_claude(message: str, lead: dict[str, Any], business: dict[str, 
     history_text = "\n".join(f"{m['role']}: {m['content']}" for m in history[-8:])
     prompt = f"""You qualify dental clinic leads for {business.get('clinic_name')} in {business.get('city')}.
 Return ONLY JSON with keys:
-name (string or null), service_needed (one of {services} or null), intent (inquire|qualify|pick_slot|confirm|other),
+name (string or null), service_needed (one of {services} or null), intent (inquire|qualify|pick_slot|reschedule|cancel|hours|prices|services|faq|other),
 slot_choice (string or null), notes (short string).
 
 Current lead: {json.dumps({k: lead.get(k) for k in ['name','status','service_needed','booking_time','channel']})}
@@ -84,6 +84,7 @@ def reply_with_claude(
 Keep replies under 320 characters, warm, and specific. Mention prices in INR when quoting a service.
 Business hours: {json.dumps(business.get('hours'))}
 Services: {json.dumps(business.get('services'))}
+FAQ: {json.dumps(business.get('faq'))}
 Lead: {json.dumps({k: lead.get(k) for k in ['name','status','service_needed','booking_time']})}
 Open slots: {json.dumps(slots)}
 Booking just made: {json.dumps(booking)}

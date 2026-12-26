@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from ..services.conversation import handle_incoming_reply, handle_missed_call
-from ..services.phones import detect_channel, is_missed_call, normalize_phone
+from ..services.phones import clip_message, detect_channel, is_missed_call, is_valid_phone, normalize_phone
+from ..services.twilio_auth import validate_twilio_request
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
@@ -35,14 +36,20 @@ def _wants_json(request: Request) -> bool:
     return "application/json" in accept or "application/json" in content_type
 
 
+def _guard(request: Request, payload: dict[str, Any]) -> None:
+    if not validate_twilio_request(request, payload):
+        raise HTTPException(status_code=403, detail="Invalid Twilio signature.")
+
+
 @router.post("/missed-call")
 async def missed_call(request: Request):
     payload = await _payload(request)
+    _guard(request, payload)
     raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "")
     phone = normalize_phone(raw_from)
     channel = detect_channel(raw_from, str(payload.get("channel") or payload.get("Channel") or "sms"))
-    if not phone:
-        return {"ok": False, "error": "From/phone is required"}
+    if not is_valid_phone(phone):
+        raise HTTPException(status_code=400, detail="From/phone is required and must be a valid number.")
     status_present = any(payload.get(key) for key in ("DialCallStatus", "CallStatus", "dial_call_status", "call_status"))
     if status_present and not is_missed_call(payload):
         ignored = {"ok": True, "ignored": True, "reason": "Call was answered or not a missed status"}
@@ -56,12 +63,13 @@ async def missed_call(request: Request):
 @router.post("/incoming-reply")
 async def incoming_reply(request: Request):
     payload = await _payload(request)
+    _guard(request, payload)
     raw_from = str(payload.get("From") or payload.get("from") or payload.get("phone") or "")
-    body = str(payload.get("Body") or payload.get("body") or payload.get("message") or "").strip()
+    body = clip_message(str(payload.get("Body") or payload.get("body") or payload.get("message") or ""))
     phone = normalize_phone(raw_from)
     channel = detect_channel(raw_from, str(payload.get("channel") or "sms"))
-    if not phone or not body:
-        return {"ok": False, "error": "From and Body are required"}
+    if not is_valid_phone(phone) or not body:
+        raise HTTPException(status_code=400, detail="From and Body are required.")
     result = handle_incoming_reply(phone, body, channel=channel)
     if _wants_json(request):
         return {"ok": True, **result}

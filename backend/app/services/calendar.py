@@ -16,11 +16,11 @@ def _parse_hhmm(value: str) -> tuple[int, int]:
     return int(hour), int(minute)
 
 
-def generate_local_slots(days: int = 6, limit: int = 18) -> list[dict[str, Any]]:
+def generate_local_slots(days: int = 6, limit: int = 18, except_lead_id: int | None = None) -> list[dict[str, Any]]:
     business = store.get_business()
     hours = business.get("hours") or {}
     slot_minutes = int(business.get("slot_minutes") or 30)
-    booked = store.booked_slot_times()
+    booked = store.booked_slot_times(except_lead_id=except_lead_id)
     now = datetime.now(IST)
     slots: list[dict[str, Any]] = []
     for day_offset in range(0, days + 1):
@@ -86,9 +86,9 @@ def google_busy_windows(start: datetime, end: datetime) -> list[tuple[datetime, 
     return windows
 
 
-def check_availability(limit: int = 6) -> dict[str, Any]:
+def check_availability(limit: int = 6, except_lead_id: int | None = None) -> dict[str, Any]:
     settings = get_settings()
-    slots = generate_local_slots(limit=24)
+    slots = generate_local_slots(limit=24, except_lead_id=except_lead_id)
     source = "local_ist"
     if settings.google_calendar_configured:
         try:
@@ -142,38 +142,70 @@ def create_calendar_event(slot_time: str, summary: str, description: str) -> dic
     return {"created": True, "mode": "google_calendar", "event_id": event.get("id")}
 
 
-def match_slot(text: str, offered: list[dict[str, Any]], available: list[dict[str, Any]]) -> dict[str, Any] | None:
+CLEAR_CONFIRMATIONS = {
+    "yes",
+    "yes please",
+    "ok",
+    "okay",
+    "confirm",
+    "confirmed",
+    "book it",
+    "please book",
+    "that works",
+    "sounds good",
+    "yes book it",
+}
+
+
+def match_slot(text: str, offered: list[dict[str, Any]], available: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """Book only from previously offered slots, and only on a clear choice."""
+    import re
+
     raw = (text or "").strip().lower()
-    pool = offered or available
+    pool = list(offered or [])
     if not raw or not pool:
         return None
-    if raw in {"1", "one", "first", "option 1", "slot 1"} and len(pool) >= 1:
-        return pool[0]
-    if raw in {"2", "two", "second", "option 2", "slot 2"} and len(pool) >= 2:
-        return pool[1]
-    if raw in {"3", "three", "third", "option 3", "slot 3"} and len(pool) >= 3:
-        return pool[2]
+
+    numbered = re.fullmatch(
+        r"(?:option|slot|number)?\s*([123]|one|two|three|first|second|third)(?:\s+(?:please|thanks|thank you))?",
+        raw,
+    )
+    if numbered:
+        token = numbered.group(1)
+        index = {"1": 0, "one": 0, "first": 0, "2": 1, "two": 1, "second": 1, "3": 2, "three": 2, "third": 2}[token]
+        if index < len(pool):
+            return pool[index]
+        return None
+
     for slot in pool:
         label = str(slot.get("label") or "").lower()
         time = str(slot.get("time") or "")
         date = str(slot.get("date") or "")
-        if time and time in raw:
-            return slot
-        if date and date in raw:
-            return slot
-        hour = time.split(":")[0] if time else ""
-        if hour and (f"{int(hour)}am" in raw.replace(" ", "") or f"{int(hour)}pm" in raw.replace(" ", "")):
+        slot_time = str(slot.get("slot_time") or "").lower()
+        if slot_time and slot_time in raw:
             return slot
         if label and label in raw:
             return slot
-        # "11 am" / "4pm"
+        if date and time and date in raw and time in raw:
+            return slot
         if time:
-            h, m = time.split(":")
-            h12 = int(h) % 12 or 12
-            suffix = "am" if int(h) < 12 else "pm"
+            hour, minute = time.split(":")
+            hour_i = int(hour)
+            h12 = hour_i % 12 or 12
+            suffix = "am" if hour_i < 12 else "pm"
             compact = raw.replace(" ", "")
-            if f"{h12}{suffix}" in compact or f"{h12}:{m}{suffix}" in compact:
-                return slot
-    if any(word in raw for word in ["yes", "book", "confirm", "ok", "okay", "please book"]) and pool:
+            explicit = {
+                time,
+                f"{hour_i}:{minute}",
+                f"{h12}{suffix}",
+                f"{h12}:{minute}{suffix}",
+                f"{h12} {suffix}",
+            }
+            if any(token.replace(" ", "") in compact for token in explicit if token):
+                # Require the hour to be tied to am/pm or a full HH:MM so stray numbers do not book.
+                if f"{h12}{suffix}" in compact or f"{h12}:{minute}" in compact or time in raw:
+                    return slot
+
+    if raw in CLEAR_CONFIRMATIONS:
         return pool[0]
     return None

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
-from .config import DATA_DIR, DB_PATH
+from .config import DATA_DIR, db_path
 
 IST_OFFSET_LABEL = "Asia/Kolkata"
 
@@ -16,8 +16,10 @@ def utcnow() -> str:
 
 
 def connect() -> sqlite3.Connection:
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -47,6 +49,10 @@ def rows_to_dicts(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return [row_to_dict(row) or {} for row in rows]
 
 
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -59,6 +65,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             address TEXT,
             hours_json TEXT NOT NULL,
             services_json TEXT NOT NULL,
+            faq_json TEXT,
             greeting_template TEXT NOT NULL,
             slot_minutes INTEGER NOT NULL DEFAULT 30,
             updated_at TEXT NOT NULL
@@ -103,6 +110,33 @@ def init_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
         """
     )
+    migrate(conn)
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    settings_cols = _columns(conn, "business_settings")
+    if settings_cols and "faq_json" not in settings_cols:
+        conn.execute("ALTER TABLE business_settings ADD COLUMN faq_json TEXT")
+
+    # Keep the newest booking if an older database allowed duplicates.
+    conn.execute(
+        """
+        DELETE FROM bookings
+        WHERE id NOT IN (
+            SELECT MAX(id) FROM bookings GROUP BY slot_time
+        )
+        """
+    )
+    conn.execute(
+        """
+        DELETE FROM bookings
+        WHERE id NOT IN (
+            SELECT MAX(id) FROM bookings GROUP BY lead_id
+        )
+        """
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_slot_unique ON bookings(slot_time)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_lead_unique ON bookings(lead_id)")
 
 
 def dumps(value: Any) -> str:

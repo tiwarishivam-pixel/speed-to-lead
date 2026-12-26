@@ -60,4 +60,5 @@ def run_turn(lead_id: int, phone: str, channel: str, user_message: str) -> dict[
         "extracted": result.get("extracted") or {},
         "trace": result.get("trace") or [],
         "mode": result.get("mode") or "demo",
+        "cancelled": bool(result.get("cancelled")),
     }

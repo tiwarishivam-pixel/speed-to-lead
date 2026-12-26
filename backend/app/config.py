@@ -10,7 +10,6 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = BACKEND_DIR / "data"
-DB_PATH = DATA_DIR / "speed_to_lead.db"
 
 load_dotenv(ROOT / ".env")
 load_dotenv(BACKEND_DIR / ".env")
@@ -18,6 +17,14 @@ load_dotenv(BACKEND_DIR / ".env")
 
 def _clean(value: str | None) -> str:
     return (value or "").strip()
+
+
+def db_path() -> Path:
+    override = _clean(os.getenv("SPEED_TO_LEAD_DB"))
+    return Path(override) if override else DATA_DIR / "speed_to_lead.db"
+
+
+DB_PATH = db_path()
 
 
 @lru_cache(maxsize=1)

@@ -27,8 +27,26 @@ DEFAULT_SERVICES = [
     {"name": "General Checkup", "price_inr": 400, "duration_min": 20, "aliases": ["checkup", "check-up", "consultation", "consult"]},
 ]
 
+DEFAULT_FAQ = [
+    {
+        "question": "Do you accept walk-ins?",
+        "answer": "Walk-ins are welcome if a chair is free, but booked patients are seen first. Reply with the treatment you need and we will offer IST slots.",
+        "keywords": ["walk-in", "walk in", "walkin"],
+    },
+    {
+        "question": "Where is the clinic?",
+        "answer": "SmileCare Dental Clinic is at 14 Linking Road, Bandra West, Mumbai 400050.",
+        "keywords": ["where", "address", "location", "bandra"],
+    },
+    {
+        "question": "Do you take insurance?",
+        "answer": "We share a printed invoice for reimbursement. Please confirm your insurer at the visit.",
+        "keywords": ["insurance", "reimburse", "claim"],
+    },
+]
+
 DEFAULT_GREETING = (
-    "Hi, this is SmileCare Dental Clinic in Mumbai. Sorry we missed your call! "
+    "Hi {name}, this is {clinic_name} in {city}. Sorry we missed your call from {phone}! "
     "Reply with the treatment you need and we will book you in. "
     "We are open Mon-Sat, 9am-7pm IST (Saturday until 5pm)."
 )
@@ -44,6 +62,50 @@ def _ist_slot(days_ahead: int, hour: int, minute: int = 0) -> str:
     return target.isoformat()
 
 
+def _sample_trace(status: str, service: str | None, slot: str | None) -> list[dict]:
+    tools = [
+        {"name": "log_lead", "args": {"status": status, "service_needed": service}, "result": {"status": status}},
+    ]
+    if slot:
+        tools.append({"name": "check_availability", "args": {"limit": 3}, "result": [slot]})
+        tools.append({"name": "book_appointment", "args": {"slot_time": slot, "service": service}, "result": {"slot_time": slot}})
+    return [
+        {"node": "load_context", "detail": "Seeded SmileCare context.", "tools": []},
+        {"node": "qualify_lead", "detail": f"Seeded qualification for {service or 'unknown service'}.", "tools": [tools[0]]},
+        {"node": "check_availability", "detail": "Seeded slot check.", "tools": tools[1:2]},
+        {"node": "book_appointment", "detail": "Seeded booking step.", "tools": tools[2:]},
+        {"node": "update_lead", "detail": f"Lead status is now {status}.", "tools": [tools[0]]},
+        {"node": "generate_reply", "detail": "Reply generated via demo. Turn used demo.", "tools": []},
+    ]
+
+
+def prepare_db() -> None:
+    with db() as conn:
+        init_schema(conn)
+    seed_if_empty()
+    backfill_faq()
+
+
+def backfill_faq() -> None:
+    with db() as conn:
+        row = conn.execute("SELECT faq_json FROM business_settings WHERE id = 1").fetchone()
+        if row and not row["faq_json"]:
+            conn.execute(
+                "UPDATE business_settings SET faq_json = ?, updated_at = ? WHERE id = 1",
+                (dumps(DEFAULT_FAQ), utcnow()),
+            )
+
+
+def reset_demo_data() -> None:
+    with db() as conn:
+        init_schema(conn)
+        conn.execute("DELETE FROM messages")
+        conn.execute("DELETE FROM bookings")
+        conn.execute("DELETE FROM leads")
+        conn.execute("DELETE FROM business_settings")
+    seed_if_empty()
+
+
 def seed_if_empty() -> None:
     with db() as conn:
         init_schema(conn)
@@ -56,8 +118,8 @@ def seed_if_empty() -> None:
             """
             INSERT INTO business_settings (
                 id, clinic_name, city, timezone, phone, address,
-                hours_json, services_json, greeting_template, slot_minutes, updated_at
-            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                hours_json, services_json, faq_json, greeting_template, slot_minutes, updated_at
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 "SmileCare Dental Clinic",
@@ -67,6 +129,7 @@ def seed_if_empty() -> None:
                 "14 Linking Road, Bandra West, Mumbai 400050",
                 dumps(DEFAULT_HOURS),
                 dumps(DEFAULT_SERVICES),
+                dumps(DEFAULT_FAQ),
                 DEFAULT_GREETING,
                 30,
                 now,
@@ -84,11 +147,11 @@ def seed_if_empty() -> None:
                 "created_offset_min": 180,
                 "response_offset_sec": 8,
                 "messages": [
-                    ("assistant", DEFAULT_GREETING),
+                    ("assistant", "Hi Priya Sharma, this is SmileCare Dental Clinic in Mumbai. Sorry we missed your call from +919820011001! Reply with the treatment you need and we will book you in."),
                     ("user", "Hi, I need a dental cleaning this week."),
-                    ("assistant", "Priya, we can do a Dental Cleaning (Rs 1,500). Open slots: 1) tomorrow 11:00 AM IST  2) tomorrow 4:00 PM IST. Reply with 1 or 2."),
-                    ("user", "1 please"),
-                    ("assistant", "Booked: Dental Cleaning for Priya Sharma at the chosen IST slot. See you at SmileCare, Bandra West."),
+                    ("assistant", "Priya Sharma, Dental Cleaning (Rs 1500) is available. Open IST slots: 1) tomorrow 11:00 AM IST  2) tomorrow 4:00 PM IST. Reply with 1 or 2."),
+                    ("user", "1"),
+                    ("assistant", "Priya Sharma, you are booked for Dental Cleaning at the chosen IST slot. SmileCare Dental Clinic, 14 Linking Road, Bandra West, Mumbai 400050."),
                 ],
             },
             {
@@ -101,9 +164,9 @@ def seed_if_empty() -> None:
                 "created_offset_min": 95,
                 "response_offset_sec": 11,
                 "messages": [
-                    ("assistant", DEFAULT_GREETING),
+                    ("assistant", "Hi Rahul Mehta, this is SmileCare Dental Clinic in Mumbai. Sorry we missed your call! Reply with the treatment you need."),
                     ("user", "I missed your call. I have severe tooth pain, maybe a root canal."),
-                    ("assistant", "Rahul, a Root Canal is Rs 6,000. I can hold a slot today evening or tomorrow morning. Reply with a time that works."),
+                    ("assistant", "Rahul Mehta, Root Canal (Rs 6000) is available. Reply with 1, 2, or 3 to confirm an IST slot."),
                 ],
             },
             {
@@ -116,7 +179,7 @@ def seed_if_empty() -> None:
                 "created_offset_min": 40,
                 "response_offset_sec": 6,
                 "messages": [
-                    ("assistant", DEFAULT_GREETING),
+                    ("assistant", "Hi Ananya Iyer, this is SmileCare Dental Clinic in Mumbai. Sorry we missed your call from +919833344455! Reply with the treatment you need."),
                 ],
             },
             {
@@ -129,11 +192,11 @@ def seed_if_empty() -> None:
                 "created_offset_min": 260,
                 "response_offset_sec": 9,
                 "messages": [
-                    ("assistant", DEFAULT_GREETING),
+                    ("assistant", "Hi Vikram Shah, this is SmileCare Dental Clinic in Mumbai. Sorry we missed your call! Reply with the treatment you need."),
                     ("user", "Whitening appointment please. This is Vikram."),
-                    ("assistant", "Vikram, Teeth Whitening is Rs 8,000. Reply 1 for the next open afternoon slot."),
+                    ("assistant", "Vikram Shah, Teeth Whitening (Rs 8000) is available. Reply 1 for the next open afternoon slot."),
                     ("user", "1"),
-                    ("assistant", "Confirmed Teeth Whitening for Vikram Shah. We will see you at SmileCare Dental Clinic."),
+                    ("assistant", "Vikram Shah, you are booked for Teeth Whitening. See you at SmileCare Dental Clinic."),
                 ],
             },
         ]
@@ -164,18 +227,22 @@ def seed_if_empty() -> None:
                 ),
             )
             lead_id = cur.lastrowid
+            last_index = len(sample["messages"]) - 1
             for index, (role, content) in enumerate(sample["messages"]):
                 ts = (
                     base
                     - timedelta(minutes=sample["created_offset_min"])
                     + timedelta(seconds=sample["response_offset_sec"] + index * 45)
                 ).replace(microsecond=0).isoformat()
+                trace = None
+                if sample["status"] == "Booked" and role == "assistant" and index == last_index:
+                    trace = dumps(_sample_trace(sample["status"], sample["service"], sample["slot"]))
                 conn.execute(
                     """
                     INSERT INTO messages (lead_id, role, content, graph_trace_json, timestamp)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    (lead_id, role, content, None, ts),
+                    (lead_id, role, content, trace, ts),
                 )
             if sample["slot"]:
                 conn.execute(

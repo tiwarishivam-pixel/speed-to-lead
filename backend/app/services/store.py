@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from ..database import db, dumps, loads, row_to_dict, rows_to_dicts, utcnow
@@ -12,6 +13,7 @@ def get_business() -> dict[str, Any]:
     data = row_to_dict(row) or {}
     data["hours"] = loads(data.pop("hours_json", None), {})
     data["services"] = loads(data.pop("services_json", None), [])
+    data["faq"] = loads(data.pop("faq_json", None), [])
     return data
 
 
@@ -24,6 +26,7 @@ def update_business(payload: dict[str, Any]) -> dict[str, Any]:
     address = payload.get("address", current.get("address"))
     hours = payload.get("hours", current.get("hours"))
     services = payload.get("services", current.get("services"))
+    faq = payload.get("faq", current.get("faq") or [])
     greeting = payload.get("greeting_template", current.get("greeting_template"))
     slot_minutes = int(payload.get("slot_minutes", current.get("slot_minutes") or 30))
     with db() as conn:
@@ -31,7 +34,7 @@ def update_business(payload: dict[str, Any]) -> dict[str, Any]:
             """
             UPDATE business_settings SET
                 clinic_name = ?, city = ?, timezone = ?, phone = ?, address = ?,
-                hours_json = ?, services_json = ?, greeting_template = ?,
+                hours_json = ?, services_json = ?, faq_json = ?, greeting_template = ?,
                 slot_minutes = ?, updated_at = ?
             WHERE id = 1
             """,
@@ -43,6 +46,7 @@ def update_business(payload: dict[str, Any]) -> dict[str, Any]:
                 address,
                 dumps(hours),
                 dumps(services),
+                dumps(faq),
                 greeting,
                 slot_minutes,
                 utcnow(),
@@ -170,37 +174,71 @@ def list_bookings() -> list[dict[str, Any]]:
     return rows_to_dicts(rows)
 
 
-def booked_slot_times() -> set[str]:
+def get_booking_for_lead(lead_id: int) -> dict[str, Any] | None:
     with db() as conn:
-        rows = conn.execute("SELECT slot_time FROM bookings").fetchall()
+        row = conn.execute("SELECT * FROM bookings WHERE lead_id = ?", (lead_id,)).fetchone()
+    return row_to_dict(row)
+
+
+def booked_slot_times(except_lead_id: int | None = None) -> set[str]:
+    with db() as conn:
+        if except_lead_id is None:
+            rows = conn.execute("SELECT slot_time FROM bookings").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT slot_time FROM bookings WHERE lead_id != ?",
+                (except_lead_id,),
+            ).fetchall()
     return {row["slot_time"] for row in rows}
+
+
+def delete_bookings_for_lead(lead_id: int) -> int:
+    with db() as conn:
+        cur = conn.execute("DELETE FROM bookings WHERE lead_id = ?", (lead_id,))
+        return cur.rowcount
 
 
 def create_booking(lead_id: int, slot_time: str, service: str | None, notes: str | None) -> dict[str, Any]:
     now = utcnow()
     with db() as conn:
-        existing = conn.execute(
-            "SELECT id FROM bookings WHERE slot_time = ?",
+        taken = conn.execute(
+            "SELECT id, lead_id FROM bookings WHERE slot_time = ?",
             (slot_time,),
         ).fetchone()
-        if existing:
+        if taken and taken["lead_id"] != lead_id:
             raise ValueError("That slot is already booked.")
-        cur = conn.execute(
-            """
-            INSERT INTO bookings (lead_id, slot_time, service, notes, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (lead_id, slot_time, service, notes, now),
-        )
+        conn.execute("DELETE FROM bookings WHERE lead_id = ?", (lead_id,))
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO bookings (lead_id, slot_time, service, notes, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (lead_id, slot_time, service, notes, now),
+            )
+        except Exception as exc:  # sqlite unique constraint
+            raise ValueError("That slot is already booked.") from exc
         booking_id = cur.lastrowid
         row = conn.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
     return row_to_dict(row) or {}
 
 
+def format_response_time(seconds: float) -> str:
+    if seconds <= 0:
+        return "0 sec"
+    if seconds < 60:
+        rounded = int(round(seconds))
+        return f"{rounded} sec"
+    minutes = seconds / 60
+    return f"{minutes:.1f} min"
+
+
 def kpis() -> dict[str, Any]:
     with db() as conn:
         total = conn.execute("SELECT COUNT(*) AS n FROM leads").fetchone()["n"]
-        qualified = conn.execute("SELECT COUNT(*) AS n FROM leads WHERE status = 'Qualified'").fetchone()["n"]
+        qualified = conn.execute(
+            "SELECT COUNT(*) AS n FROM leads WHERE status IN ('Qualified', 'Booked')"
+        ).fetchone()["n"]
         booked = conn.execute("SELECT COUNT(*) AS n FROM leads WHERE status = 'Booked'").fetchone()["n"]
         rows = conn.execute(
             """
@@ -209,8 +247,6 @@ def kpis() -> dict[str, Any]:
             """
         ).fetchall()
     deltas = []
-    from datetime import datetime
-
     for row in rows:
         try:
             start = datetime.fromisoformat(row["created_at"])
@@ -224,7 +260,16 @@ def kpis() -> dict[str, Any]:
         "qualified": qualified,
         "booked": booked,
         "avg_response_seconds": avg,
+        "avg_response_label": format_response_time(avg),
     }
+
+
+def latest_trace(lead_id: int) -> Any:
+    messages = list_messages(lead_id)
+    for message in reversed(messages):
+        if message.get("graph_trace"):
+            return message["graph_trace"]
+    return None
 
 
 def _lead(data: dict[str, Any] | None) -> dict[str, Any] | None:

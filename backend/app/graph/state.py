@@ -18,3 +18,4 @@ class AgentState(TypedDict, total=False):
     trace: list[dict[str, Any]]
     mode: str
     skip_booking: bool
+    cancelled: bool
